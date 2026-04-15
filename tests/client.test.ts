@@ -26,7 +26,9 @@ function createFetchMock(routes: Record<string, MockResponse[]>) {
 
     calls.push({ url, method, body });
 
-    const routeKey = Object.keys(routes).find((key) => url.includes(key));
+    const routeKey = Object.keys(routes)
+      .sort((a, b) => b.length - a.length)
+      .find((key) => url.includes(key));
     if (!routeKey) {
       throw new Error(`No mock route for URL: ${url}`);
     }
@@ -317,5 +319,110 @@ test("throws timeout when task keeps processing", async () => {
         timeoutMs: 1
       }),
     /Tempo limite excedido/
+  );
+});
+
+test("uses extract fallback path when /extract fails", async () => {
+  const { fetchMock, calls } = createFetchMock({
+    "/extract": [{ status: 502, body: { message: "bad gateway" } }],
+    "/extract-non-encode": [
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-fallback-extract",
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: []
+            }
+          }
+        }
+      }
+    ],
+    "/convert": [{ body: { c_status: "processing", vid: "vid-fallback-extract", b_id: "task-ok" } }],
+    "/check-task": [{ body: { c_status: "completed", vid: "vid-fallback-extract", dlink: "https://cdn.local/a.mp3" } }]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock, retryMaxAttempts: 1 });
+  const result = await client.convertToMp3("https://youtube.com/watch?v=fallback-extract", {
+    pollingIntervalMs: 0,
+    timeoutMs: 5_000
+  });
+
+  assert.equal(result.task.status, "completed");
+  assert.ok(calls.some((call) => call.url.includes("/extract")));
+  assert.ok(calls.some((call) => call.url.includes("/extract-non-encode")));
+});
+
+test("retries transient 502 before succeeding", async () => {
+  const { fetchMock } = createFetchMock({
+    "/extract": [
+      { status: 502, body: { message: "bad gateway" } },
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-retry",
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: []
+            }
+          }
+        }
+      }
+    ],
+    "/convert": [{ body: { c_status: "processing", vid: "vid-retry", b_id: "task-retry" } }],
+    "/check-task": [{ body: { c_status: "completed", vid: "vid-retry", dlink: "https://cdn.local/retry.mp3" } }]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock, retryMaxAttempts: 2, retryBackoffMs: 0 });
+  const result = await client.convertToMp3("https://youtube.com/watch?v=retry", {
+    pollingIntervalMs: 0,
+    timeoutMs: 5_000
+  });
+
+  assert.equal(result.task.downloadUrl, "https://cdn.local/retry.mp3");
+});
+
+test("returns friendly message when API requires captcha/jwt", async () => {
+  const { fetchMock } = createFetchMock({
+    "/extract": [
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-captcha",
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: []
+            }
+          }
+        }
+      }
+    ],
+    "/convert": [
+      {
+        status: 403,
+        body: {
+          success: false,
+          data: {
+            status: "error",
+            reason: "captcha_or_jwt_required",
+            message: "This endpoint requires either a valid captcha_token or Authorization JWT header"
+          }
+        }
+      }
+    ]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock, retryMaxAttempts: 1 });
+
+  await assert.rejects(
+    () =>
+      client.convertToMp3("https://youtube.com/watch?v=captcha", {
+        pollingIntervalMs: 0,
+        timeoutMs: 5_000
+      }),
+    /exige captcha\/jwt/i
   );
 });

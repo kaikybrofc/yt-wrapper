@@ -4,9 +4,13 @@ export type HttpMethod = "GET" | "POST";
 
 export interface ClientConfig {
   apiBaseUrl?: string;
+  apiBaseUrls?: string[];
   timeoutMs?: number;
   userAgent?: string;
   fetchImpl?: typeof fetch;
+  retryMaxAttempts?: number;
+  retryBackoffMs?: number;
+  retryStatusCodes?: number[];
 }
 
 export interface ExtractRequest {

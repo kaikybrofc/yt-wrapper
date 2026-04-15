@@ -1,4 +1,4 @@
-import { HttpClient } from "./http.js";
+import { HttpClient, HttpRequestError } from "./http.js";
 import type {
   CheckTaskRequest,
   CheckTaskResponse,
@@ -26,21 +26,32 @@ export class YtMediaClient {
   }
 
   async extractMedia(request: ExtractRequest): Promise<ExtractResponse> {
-    const raw = await this.http.request<unknown>("POST", PATHS.extract, {
-      body: { url: request.url },
-      jwt: request.jwt,
-      timeoutMs: 200_000
-    });
+    let raw: unknown;
+    try {
+      raw = await this.http.request<unknown>("POST", PATHS.extract, {
+        body: { url: request.url },
+        jwt: request.jwt,
+        timeoutMs: 200_000,
+        fallbackPaths: ["/extract-non-encode"]
+      });
+    } catch (error) {
+      throw mapClientError(error, "extract");
+    }
 
     return normalizeExtractResponse(unwrapPayload(raw));
   }
 
   async convert(request: ConvertRequest): Promise<ConvertResponse> {
-    const raw = await this.http.request<unknown>("POST", PATHS.convert, {
-      body: { vid: request.vid, key: request.key },
-      jwt: request.jwt,
-      timeoutMs: 20_000
-    });
+    let raw: unknown;
+    try {
+      raw = await this.http.request<unknown>("POST", PATHS.convert, {
+        body: { vid: request.vid, key: request.key },
+        jwt: request.jwt,
+        timeoutMs: 20_000
+      });
+    } catch (error) {
+      throw mapClientError(error, "convert");
+    }
 
     return normalizeTaskResponse(unwrapPayload(raw));
   }
@@ -258,4 +269,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function mapClientError(error: unknown, stage: "extract" | "convert"): Error {
+  if (error instanceof HttpRequestError) {
+    const message = error.message.toLowerCase();
+
+    if (message.includes("captcha_or_jwt_required") || message.includes("captcha_token")) {
+      return new Error(
+        "A API exige captcha/jwt para esta acao. Forneca um token valido antes de continuar."
+      );
+    }
+
+    if ([502, 503, 504].includes(error.status)) {
+      return new Error(
+        `Servico temporariamente indisponivel no passo ${stage}. Tente novamente em instantes.`
+      );
+    }
+  }
+
+  if (error instanceof Error) {
+    return error;
+  }
+
+  return new Error(String(error));
 }
