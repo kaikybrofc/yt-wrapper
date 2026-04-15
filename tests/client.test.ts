@@ -122,3 +122,200 @@ test("convertToMp4 selects mp4 video format by quality and finishes", async () =
   assert.ok(convertCall);
   assert.equal(convertCall.body?.key, "video-mp4");
 });
+
+test("falls back to first video format when preferred format/quality are unavailable", async () => {
+  const { fetchMock, calls } = createFetchMock({
+    "/extract": [
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-fallback",
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: [
+                { key: "video-webm-first", quality: "360p", format: "webm", ext: "webm", type: "video" },
+                { key: "video-mp4-second", quality: "720p", format: "mp4", ext: "mp4", type: "video" }
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "/convert": [{ body: { c_status: "processing", vid: "vid-fallback", b_id: "task-fallback" } }],
+    "/check-task": [{ body: { c_status: "completed", vid: "vid-fallback", dlink: "https://cdn.local/video.webm" } }]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock });
+  const result = await client.convertByUrl("https://youtube.com/watch?v=fallback", {
+    downloadMode: "video",
+    preferredFormat: "avi",
+    preferredQuality: "1080p",
+    pollingIntervalMs: 0,
+    timeoutMs: 5_000
+  });
+
+  assert.equal(result.task.status, "completed");
+
+  const convertCall = calls.find((call) => call.url.includes("/convert"));
+  assert.ok(convertCall);
+  assert.equal(convertCall.body?.key, "video-webm-first");
+});
+
+test("throws when no formats are available for selected mode", async () => {
+  const { fetchMock } = createFetchMock({
+    "/extract": [
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-no-audio",
+            convert_links: {
+              audio: [],
+              video: [{ key: "video-mp4", quality: "720p", format: "mp4", ext: "mp4", type: "video" }]
+            }
+          }
+        }
+      }
+    ]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock });
+
+  await assert.rejects(
+    () =>
+      client.convertToMp3("https://youtube.com/watch?v=noaudio", {
+        pollingIntervalMs: 0,
+        timeoutMs: 5_000
+      }),
+    /Nenhum formato disponivel para modo audio/
+  );
+});
+
+test("throws when extract response does not provide video id", async () => {
+  const { fetchMock } = createFetchMock({
+    "/extract": [
+      {
+        body: {
+          success: true,
+          data: {
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: []
+            }
+          }
+        }
+      }
+    ]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock });
+
+  await assert.rejects(
+    () =>
+      client.convertToMp3("https://youtube.com/watch?v=missingvid", {
+        pollingIntervalMs: 0,
+        timeoutMs: 5_000
+      }),
+    /Nao foi possivel identificar vid ou key/
+  );
+});
+
+test("throws when convert does not return b_id", async () => {
+  const { fetchMock } = createFetchMock({
+    "/extract": [
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-no-bid",
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: []
+            }
+          }
+        }
+      }
+    ],
+    "/convert": [{ body: { c_status: "processing", vid: "vid-no-bid", mess: "missing task id" } }]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock });
+
+  await assert.rejects(
+    () =>
+      client.convertToMp3("https://youtube.com/watch?v=nobid", {
+        pollingIntervalMs: 0,
+        timeoutMs: 5_000
+      }),
+    /missing task id/
+  );
+});
+
+test("throws when check-task returns failed status", async () => {
+  const { fetchMock } = createFetchMock({
+    "/extract": [
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-failed",
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: []
+            }
+          }
+        }
+      }
+    ],
+    "/convert": [{ body: { c_status: "processing", vid: "vid-failed", b_id: "task-failed" } }],
+    "/check-task": [{ body: { c_status: "failed", vid: "vid-failed", mess: "Conversion failed upstream" } }]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock });
+
+  await assert.rejects(
+    () =>
+      client.convertToMp3("https://youtube.com/watch?v=failed", {
+        pollingIntervalMs: 0,
+        timeoutMs: 5_000
+      }),
+    /Conversion failed upstream/
+  );
+});
+
+test("throws timeout when task keeps processing", async () => {
+  const { fetchMock } = createFetchMock({
+    "/extract": [
+      {
+        body: {
+          success: true,
+          data: {
+            vid: "vid-timeout",
+            convert_links: {
+              audio: [{ key: "audio-mp3", quality: "128kbps", format: "mp3", ext: "mp3", type: "audio" }],
+              video: []
+            }
+          }
+        }
+      }
+    ],
+    "/convert": [{ body: { c_status: "processing", vid: "vid-timeout", b_id: "task-timeout" } }],
+    "/check-task": [
+      { body: { c_status: "processing", vid: "vid-timeout", b_id: "task-timeout" } },
+      { body: { c_status: "processing", vid: "vid-timeout", b_id: "task-timeout" } },
+      { body: { c_status: "processing", vid: "vid-timeout", b_id: "task-timeout" } }
+    ]
+  });
+
+  const client = new YtMediaClient({ fetchImpl: fetchMock });
+
+  await assert.rejects(
+    () =>
+      client.convertToMp3("https://youtube.com/watch?v=timeout", {
+        pollingIntervalMs: 2,
+        timeoutMs: 1
+      }),
+    /Tempo limite excedido/
+  );
+});
