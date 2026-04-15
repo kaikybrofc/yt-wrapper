@@ -11,7 +11,7 @@ export class HttpClient {
   constructor(config: ClientConfig = {}) {
     this.baseUrl = (config.apiBaseUrl ?? "https://api.yt1s.cx/api/v1").replace(/\/$/, "");
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.userAgent = config.userAgent ?? "ytmp3-typescript-client/0.1.0";
+    this.userAgent = config.userAgent ?? "yt-wrapper/0.1.1";
     this.fetchImpl = config.fetchImpl ?? fetch;
   }
 

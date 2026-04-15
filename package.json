@@ -1,6 +1,6 @@
 {
   "name": "@kaikybrofc/yt-wrapper",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "TypeScript module for yt API integration",
   "main": "dist/index.js",
   "scripts": {
