@@ -57,3 +57,8 @@ console.log(result.task.downloadUrl);
 - Este wrapper foi iniciado com base no comportamento atual do frontend e pode mudar se a API mudar.
 - Em alguns cenários o backend pode retornar captcha/jwt adicional.
 - Use somente em contexto permitido pelos Termos de Uso e direitos autorais.
+
+## Links
+
+- NPM: https://www.npmjs.com/package/@kaikybrofc/yt-wrapper
+- GitHub: https://github.com/kaikybrofc/yt-wrapper
